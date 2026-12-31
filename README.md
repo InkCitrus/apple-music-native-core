@@ -39,11 +39,14 @@ The process listens on no network ports. See [the protocol](docs/PROTOCOL.md) an
 {"id":5,"method":"volume","params":{"percent":50}}
 {"id":6,"method":"resume"}
 {"id":7,"method":"state"}
+{"id":8,"method":"lyrics","params":{"trackId":"123456789","language":"en"}}
 ```
 
 `play` acknowledges a buffering job; poll `state` for playback or errors. Positions and durations are milliseconds, volume is 0–100, and zero volume is valid. Control the queue in the embedding application, advancing only after `ended`. The core never silently opens Music.app, launches a browser, plays previews, or advances to another track. One SDK helper is reused across songs and seeks, and is released on logout or process shutdown.
 
-Go applications can use `player.New(player.Config{Native: native.Config{...}})` directly. `catalog`, `stream`, `codec`, `audio`, `native`, `auth` and `service` are separate packages. Custom applications can provide their own sign-in form through `auth.Prompt`, or their own PCM sink through `player.Config.OpenOutput`. This allows application-specific UI without duplicating the decoder or session management.
+The `lyrics` method requests Apple Music TTML lyrics using the signed-in catalog tokens, preferring word-synced syllable lyrics and falling back to line-synced lyrics. It returns timed `lines` with optional `words`, `translation`, `transliteration` and the raw `ttml`. Times are milliseconds relative to the track start, so an embedding application can cache the reply, poll `state`, and highlight the active line/syllable with `state.position`. Protocol v1 has no server-push lyric events.
+
+Go applications can use `player.New(player.Config{Native: native.Config{...}})` directly. `catalog`, `lyrics`, `stream`, `codec`, `audio`, `native`, `auth` and `service` are separate packages. The `lyrics` package also exposes `ParseTTML`, an authenticated `Client.Fetch`, and `Lyrics.LineAt`/`Line.WordAt` helpers for timeline sync. Custom applications can provide their own sign-in form through `auth.Prompt`, or their own PCM sink through `player.Config.OpenOutput`. This allows application-specific UI without duplicating the decoder or session management.
 
 ## Quality and supported scope
 
@@ -53,7 +56,7 @@ The [minimal player](examples/miniplayer/) embeds the Go library directly and su
 
 The six Apple Music live stations use the AAC or HE-AAC broadcasts distributed by [TuneIn](https://tunein.com/radio/Stream-Apple-Music-a178680/). Radio uses the same system audio output and decoder without an account session or the native runtime helper. The source determines the station's quality. Use `Player.PrepareRadio` before replacing an existing queue and `Player.PlayRadio` to start the broadcast. Live playback supports pause, resume and volume.
 
-The underlying prototype passed real subscriber ALAC 24-bit/96 kHz decode, playback, pause/resume, volume and a 90-second seek on macOS ARM64, Windows x64 and Linux x64/WSL2. The extracted daemon has also passed a muted real-account regression on macOS: 24-bit/96 kHz source, pause/resume, zero volume, seek while paused and clean stop. The new code builds and passes portable tests on all three native operating systems. A complete real-account playback regression of the new plugin package on Windows/Linux is still required. Source format is reported separately from system output rate; bit-perfect physical DAC output has not been verified. See [validation details](docs/VALIDATION.md).
+The underlying prototype passed real subscriber ALAC 24-bit/96 kHz decode, playback, pause/resume, volume and a 90-second seek on macOS ARM64, Windows x64 and Linux x64/WSL2. The extracted daemon has also passed a muted real-account regression on macOS: 24-bit/96 kHz source, pause/resume, zero volume, seek while paused and clean stop. The new code builds and passes portable tests on all three native operating systems. Lyrics parsing and the authenticated catalog request flow are covered by synthetic TTML and HTTP fixtures; a real-account lyric fetch was not part of that playback regression. A complete real-account playback regression of the new plugin package on Windows/Linux is still required. Source format is reported separately from system output rate; bit-perfect physical DAC output has not been verified. See [validation details](docs/VALIDATION.md).
 
 The previous Windows helper-only idle observation measured about 178 MiB resident memory and 0.026% of one logical CPU over 60 seconds, with stable RSS. That is not the whole plugin or long-running playback. Native libraries/loader dominate memory; this extraction does not claim librespot-level resource use. macOS Intel and Windows/Linux ARM64 have not been ported.
 
