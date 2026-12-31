@@ -13,6 +13,7 @@ Error codes: `invalid`, `unsupported`, `setup`, `signIn`, `busy`, `unavailable`.
 | `setup` | none | download and verify runtime dependencies |
 | `auth` | none | open local account/password/OTP dialogs and persist native session |
 | `session` | none | private `developerToken`, `mediaUserToken` for the embedding application's catalog API |
+| `lyrics` | `trackId` (catalog ID), optional `region` (two-letter storefront, default account storefront), optional `language` (lyrics locale, default `en`), optional `type` (`syllable` default or `static`), optional `extendTtmlLocalizations` | raw TTML plus parsed timed lines, words and translations |
 | `play` | `trackId` (catalog ID), `position` (ms), optional `quality`, optional `nextTrackId` (catalog ID) | accept a new buffering job, replacing old playback |
 | `prepareRadio` | `stationId` (Apple Music station ID) | verify a playable live segment before updating a queue |
 | `playRadio` | `stationId` (Apple Music station ID) | verify or reuse a prepared segment and start the broadcast |
@@ -27,6 +28,14 @@ Error codes: `invalid`, `unsupported`, `setup`, `signIn`, `busy`, `unavailable`.
 | `close` | none | acknowledge and shut down all owned processes |
 
 `session` explicitly exports subscriber tokens over the caller's private pipe so an embedding application can use catalog/library APIs. Never log that reply, send it to untrusted peers, or expose this daemon through an unauthenticated network bridge. Passwords and OTPs never go through the daemon API. Embedders wanting their own account form use the `auth.Prompt` Go interface and supply credentials directly to the native helper API.
+
+`lyrics` uses the signed-in subscriber tokens and requests Apple Music's word-synced catalog lyrics endpoint (`syllable-lyrics`), falling back to the line-synced `lyrics` endpoint when syllable TTML is absent. Passing `type: "static"` only requests the line-synced endpoint. The reply keeps the original TTML in `ttml` and provides `lines` sorted by start time; times are milliseconds from the start of the track, matching `state.position`. A line may include `translation`, `transliteration`, and word/syllable entries with `start`, `end`, and `text`. Background vocals have `role: "background"`. There are no server-push events in protocol v1: fetch lyrics once per track/language, cache the reply, and use `state.position` to select the active line/word where `start <= position < end`. Missing lyrics or a non-catalog track returns `unsupported`; missing/invalid parameters return `invalid`; authentication failures return `signIn`. Raw Apple error responses, tokens and URLs are not included.
+
+Lyrics reply example:
+
+```json
+{"trackId":"123456789","region":"us","language":"en","source":"syllable-lyrics","lyricsId":"...","ttml":"<tt ...>","lines":[{"start":12500,"end":15200,"text":"Cruel Summer","translation":"残酷的夏天","words":[{"start":12500,"end":13400,"text":"Cruel "},{"start":13400,"end":15200,"text":"Summer"}]}]}
+```
 
 State example:
 

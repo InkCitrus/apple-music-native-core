@@ -9,12 +9,15 @@ import (
 	"github.com/InkCitrus/apple-music-native-core/auth"
 	"github.com/InkCitrus/apple-music-native-core/catalog"
 	"github.com/InkCitrus/apple-music-native-core/codec"
+	"github.com/InkCitrus/apple-music-native-core/lyrics"
 	"github.com/InkCitrus/apple-music-native-core/native"
 	"github.com/InkCitrus/apple-music-native-core/player"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 const ProtocolVersion = 1
@@ -24,6 +27,7 @@ type Config struct {
 	Native native.Config
 	Setup  func(context.Context) error
 	Prompt auth.Prompt
+	HTTP   *http.Client // optional transport for catalog lyrics requests
 }
 type Request struct {
 	ID     int64           `json:"id"`
@@ -56,6 +60,12 @@ func New(c Config) *Server {
 		c.Prompt = auth.SystemPrompt{}
 	}
 	return &Server{config: c, player: player.New(player.Config{Native: c.Native}), quality: "hires"}
+}
+func (s *Server) httpClient() *http.Client {
+	if s.config.HTTP != nil {
+		return s.config.HTTP
+	}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 func (s *Server) emit(r response) {
 	s.writeMu.Lock()
@@ -122,12 +132,17 @@ func message(code string) string {
 }
 func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 	var p struct {
-		TrackID     string   `json:"trackId"`
-		NextTrackID string   `json:"nextTrackId"`
-		StationID   string   `json:"stationId"`
-		Position    int64    `json:"position"`
-		Percent     *float64 `json:"percent"`
-		Quality     string   `json:"quality"`
+		TrackID                 string   `json:"trackId"`
+		AdamID                  string   `json:"adamId"`
+		NextTrackID             string   `json:"nextTrackId"`
+		StationID               string   `json:"stationId"`
+		Position                int64    `json:"position"`
+		Percent                 *float64 `json:"percent"`
+		Quality                 string   `json:"quality"`
+		Region                  string   `json:"region"`
+		Language                string   `json:"language"`
+		Type                    string   `json:"type"`
+		ExtendTTMLLocalizations bool     `json:"extendTtmlLocalizations"`
 	}
 	if len(r.Params) > 0 && json.Unmarshal(r.Params, &p) != nil {
 		return nil, errors.New("invalid")
@@ -138,7 +153,7 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		if codec.HasAAC {
 			formats = append(formats, "aac")
 		}
-		return map[string]any{"protocol": ProtocolVersion, "version": Version, "formats": formats, "liveRadio": codec.HasAAC, "devices": []string{"default"}}, nil
+		return map[string]any{"protocol": ProtocolVersion, "version": Version, "formats": formats, "liveRadio": codec.HasAAC, "lyrics": true, "devices": []string{"default"}}, nil
 	case "doctor":
 		_, he := os.Stat(s.config.Native.Helper)
 		_, te := catalog.LoadTokens(s.config.Native.Profile)
@@ -222,6 +237,23 @@ func (s *Server) Call(ctx context.Context, r Request) (any, error) {
 		return true, nil
 	case "session":
 		return catalog.LoadTokens(s.config.Native.Profile)
+	case "lyrics":
+		trackID := p.TrackID
+		if trackID == "" {
+			trackID = p.AdamID
+		}
+		tokens, e := catalog.LoadTokens(s.config.Native.Profile)
+		if e != nil {
+			return nil, e
+		}
+		client := &lyrics.Client{HTTP: s.httpClient(), Tokens: tokens}
+		return client.Fetch(ctx, lyrics.Request{
+			TrackID:                 trackID,
+			Region:                  p.Region,
+			Language:                p.Language,
+			Type:                    p.Type,
+			ExtendTTMLLocalizations: p.ExtendTTMLLocalizations,
+		})
 	case "logout":
 		s.authMu.Lock()
 		defer s.authMu.Unlock()
